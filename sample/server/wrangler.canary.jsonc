@@ -1,0 +1,36 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "youtube-caption-extractor-api-canary",
+  "main": "canary-worker.js",
+  // Match the production Worker date for both canary arms.
+  "compatibility_date": "2026-05-16",
+  "workers_dev": true,
+  "preview_urls": false,
+  "containers": [
+    {
+      "class_name": "CaptionApiContainer",
+      "image": "./Dockerfile",
+      "instance_type": "lite",
+      "max_instances": 1
+    },
+    {
+      "class_name": "NativeCaptionApiContainer",
+      "image": "./Dockerfile",
+      "instance_type": "lite",
+      "max_instances": 1
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "CAPTION_CONTROL", "class_name": "CaptionApiContainer" },
+      { "name": "CAPTION_NATIVE", "class_name": "NativeCaptionApiContainer" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["CaptionApiContainer", "NativeCaptionApiContainer"] }
+  ],
+  "observability": {
+    "enabled": true,
+    "traces": { "enabled": true }
+  }
+}

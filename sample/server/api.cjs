@@ -1,7 +1,7 @@
 const { serve } = require('@hono/node-server');
 const { Hono } = require('hono');
 const { getSubtitles, getVideoDetails } = require('youtube-caption-extractor');
-const { getVideoAccessError } = require('./video-access.cjs');
+const { getVideoAccessError, isYouTubeBotChallenge } = require('./video-access.cjs');
 
 const PORT = Number(process.env.PORT || 8080);
 const CACHE_TTL_MS = Number(process.env.CACHE_TTL_SECONDS || 21600) * 1000;
@@ -53,13 +53,7 @@ function normalizeApiError(error) {
   if (accessError) return accessError;
 
   const message = error instanceof Error ? error.message : String(error);
-  const looksLikeBotChallenge =
-    message.includes('LOGIN_REQUIRED') ||
-    message.includes('not a bot') ||
-    message.includes('no longer supported') ||
-    message.includes('Video not playable on any client');
-
-  if (looksLikeBotChallenge) {
+  if (isYouTubeBotChallenge(message)) {
     return {
       status: 503,
       body: {
@@ -90,18 +84,9 @@ function isRetryableExtractionError(error) {
   const message = error instanceof Error ? error.message : String(error);
   const lower = message.toLowerCase();
 
-  if (
-    lower.includes('private') ||
-    lower.includes('video unavailable') ||
-    lower.includes('this video is unavailable') ||
-    lower.includes('removed by')
-  ) {
-    return false;
-  }
-
   return (
     message.includes('LOGIN_REQUIRED') ||
-    lower.includes('not a bot') ||
+    isYouTubeBotChallenge(message) ||
     lower.includes('no longer supported') ||
     lower.includes('video not playable on any client') ||
     lower.includes('innertube /player failed') ||

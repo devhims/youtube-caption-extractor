@@ -17,4 +17,20 @@ describe('direct extraction errors', () => {
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ code: 'youtube_blocked_datacenter_ip' });
   });
+
+  test.each([
+    { reason: 'ERROR - This video is unavailable.', status: 404, code: 'video_unavailable' },
+    { reason: 'LOGIN_REQUIRED - This is a private video.', status: 403, code: 'video_access_restricted' },
+  ])('returns $code for an explicit playback failure', async ({ reason, status, code }) => {
+    const response = handleApiError(new Error(`Video not playable on any client. Attempts:\nios: ${reason}\nmweb: ${reason}`));
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({ code });
+    expect(response.headers.get('cache-control')).toBe('no-store');
+  });
+
+  test('does not label ambiguous playback errors as proxy blocks', async () => {
+    const response = handleApiError(new Error('Video not playable on any client. Attempts:\nios: ERROR'));
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: 'caption_extraction_failed' });
+  });
 });

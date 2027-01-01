@@ -4,10 +4,12 @@
   "private": true,
   "scripts": {
     "dev": "node api.cjs",
-    "test": "node --test api.test.cjs worker-routing.test.mjs",
+    "test": "node --test api.test.cjs worker-routing.test.mjs canary-worker.test.mjs",
     "cf:dev": "wrangler dev",
     "cf:deploy": "wrangler deploy",
-    "cf:dry-run": "wrangler deploy --dry-run"
+    "cf:dry-run": "wrangler deploy --dry-run",
+    "cf:canary:deploy": "wrangler deploy --config wrangler.canary.jsonc",
+    "cf:canary:probe": "node canary-probe.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^2.0.2",

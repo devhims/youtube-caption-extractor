@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
-import { getVideoAccessError } from '../../../server/video-access.cjs';
+import { getVideoAccessError, isYouTubeBotChallenge } from '../../../server/video-access.cjs';
 
 /**
- * Maps explicit membership restrictions to permanent 403 responses before
- * handling bot challenges as transient 503 responses. Both can arrive inside
+ * Maps explicit access restrictions and unavailable videos to permanent errors
+ * before handling bot challenges as transient 503 responses. Both can arrive inside
  * the library's generic "Video not playable on any client" error.
  */
 export function handleApiError(error: unknown): NextResponse {
@@ -17,13 +17,7 @@ export function handleApiError(error: unknown): NextResponse {
 
   const message = error instanceof Error ? error.message : String(error);
 
-  const looksLikeBotChallenge =
-    message.includes('LOGIN_REQUIRED') ||
-    message.includes('not a bot') ||
-    message.includes('no longer supported') ||
-    message.includes('Video not playable on any client');
-
-  if (looksLikeBotChallenge) {
+  if (isYouTubeBotChallenge(message)) {
     return NextResponse.json(
       {
         code: 'youtube_blocked_datacenter_ip',
@@ -33,6 +27,10 @@ export function handleApiError(error: unknown): NextResponse {
       },
       { status: 503 }
     );
+  }
+
+  if (/LOGIN_REQUIRED|no longer supported|Video not playable on any client/i.test(message)) {
+    return NextResponse.json({ code: 'caption_extraction_failed', message }, { status: 503 });
   }
 
   return NextResponse.json(

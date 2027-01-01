@@ -1,24 +1,15 @@
-import { Container, getContainer } from '@cloudflare/containers';
-import { env as workerEnv } from 'cloudflare:workers';
 import { Hono } from 'hono';
+import { NativeCaptionApiContainer } from './native-caption-container.js';
 import { containerSlotOrderForUrl } from './worker-routing.mjs';
+import { tryAgent37Caption } from './agent37-canary.mjs';
 
 const app = new Hono();
 const RETRYABLE_CONTAINER_STATUSES = new Set([502, 503, 504]);
 
-export class CaptionApiContainer extends Container {
-  defaultPort = 8080;
-  sleepAfter = '30m';
-  enableInternet = true;
-  envVars = {
-    NODE_ENV: 'production',
-    OUTBOUND_PROXY_URL: workerEnv.OUTBOUND_PROXY_URL || '',
-    CACHE_TTL_SECONDS: workerEnv.CACHE_TTL_SECONDS || '21600',
-    EXTRACTION_ATTEMPTS: workerEnv.EXTRACTION_ATTEMPTS || '4',
-    EXTRACTION_RETRY_BASE_DELAY_MS:
-      workerEnv.EXTRACTION_RETRY_BASE_DELAY_MS || '300',
-    ALLOWED_ORIGINS: workerEnv.ALLOWED_ORIGINS || '*',
-  };
+export class CaptionApiContainer extends NativeCaptionApiContainer {
+  async alarm() {
+    // A queued SDK alarm can arrive during migration. Let it finish without rescheduling it.
+  }
 }
 
 function instanceCountFor(c) {
@@ -30,10 +21,7 @@ function instanceCountFor(c) {
 
 function getCaptionApiContainer(c, instanceSlot) {
   const containerVersion = c.env.CONTAINER_VERSION || 'default';
-  return getContainer(
-    c.env.CAPTION_API,
-    `${containerVersion}-${instanceSlot}`
-  );
+  return c.env.CAPTION_API.getByName(`${containerVersion}-${instanceSlot}`);
 }
 
 async function proxyToContainer(c) {
@@ -62,7 +50,7 @@ async function proxyToContainer(c) {
   throw lastError || new Error('Caption API container unavailable');
 }
 
-async function requireApiToken(c, next) {
+export async function requireApiToken(c, next) {
   const expectedToken = c.env.CAPTION_API_TOKEN;
 
   if (!expectedToken) {
@@ -105,7 +93,7 @@ app.use('/health', requireApiToken);
 app.use('/api/*', requireApiToken);
 
 app.get('/health', proxyToContainer);
-app.get('/api/*', proxyToContainer);
+app.get('/api/*', async (c) => (await tryAgent37Caption(c.req.raw, c.env)) ?? proxyToContainer(c));
 app.all('/health', methodNotAllowed);
 app.all('/api/*', methodNotAllowed);
 
