@@ -41,6 +41,8 @@ Cloudflare dashboard "live instances" only reflects deployed Cloudflare traffic.
 
 This sample includes a self-contained Cloudflare Containers app in `server/`. It runs the API as a Dockerized Hono Node server and proxies requests through a Hono Worker.
 
+The production Worker uses Cloudflare’s native 30-minute inactivity timeout. The platform keeps the container warm while the Durable Object can go inactive between requests. The production class and slot names also allow the Worker to reuse existing instances during a lifecycle-only rollout.
+
 ```bash
 npm --prefix server install
 npm run cf:deploy
@@ -89,6 +91,41 @@ From `server/`, use `npx wrangler secret put CAPTION_API_TOKEN` to set the share
 From `server/`, use `npx wrangler secret put OUTBOUND_PROXY_URL` if the proxy URL contains credentials.
 
 If the API returns `youtube_blocked_datacenter_ip`, the request reached the Cloudflare container but YouTube blocked the container's outbound datacenter IP. Use direct local API testing (`http://localhost:8080`) for local machine egress, or configure `OUTBOUND_PROXY_URL` with a trusted proxy for deployed Cloudflare container testing.
+
+## Native inactivity canary
+
+The `youtube-caption-extractor-api-canary` Worker runs one Lite instance per arm with the same captions image and a 30-minute idle timeout. `/control` uses the existing SDK lifecycle and `/native` uses `setInactivityTimeout()`. The canary accepts authenticated probes directly and has no production traffic routing.
+
+From `sample/server`, build, deploy, and set a dedicated bearer token for the canary.
+
+```bash
+npm run cf:canary:deploy -- --dry-run
+npm run cf:canary:deploy
+npx wrangler secret put CAPTION_API_TOKEN --config wrangler.canary.jsonc
+```
+
+If both arms return `youtube_blocked_datacenter_ip`, use a trusted proxy for the caption benchmark. This sets the same outbound proxy for both canary arms.
+
+```bash
+npx wrangler secret put OUTBOUND_PROXY_URL --config wrangler.canary.jsonc
+```
+
+Set `CAPTION_CANARY_BASE_URL` to the deployed Worker URL and `CAPTION_CANARY_TOKEN` to the dedicated bearer token in your shell. Run `npm run cf:canary:probe` for a paired health check, or pass the same representative video IDs for both arms. Each JSON result includes wall time through the response body, HTTP status, and cache outcome. Percentiles include successful responses only.
+
+```bash
+CAPTION_CANARY_PHASE=cold npm run cf:canary:probe -- 55pTFVoclvE
+CAPTION_CANARY_PHASE=warm npm run cf:canary:probe -- 55pTFVoclvE D37Ijn2o5U0
+```
+
+For a cold sample, verify both instances are stopped first. For a warm-idle comparison, send a paired request, wait 10 minutes, then probe both again. After the final probe, leave both arms idle for at least 35 minutes and check the Containers dashboard without calling `/health`. Capture one time range covering the same start and stop window for both arms. The SDK refreshes its timer when a request is forwarded. The native timer starts when the Durable Object becomes inactive.
+
+Compare `CaptionApiContainer` and `NativeCaptionApiContainer` under the canary Worker by Durable Object GB-seconds and alarm count. Compare the matching Container apps by active instance time and provisioned memory and disk usage. Compare latency and success rate by phase and `X-Cache` outcome. Use successful caption responses to evaluate YouTube extraction latency. A health check measures container startup and transport even when YouTube rejects data center egress. Treat usage differences as estimates until Cloudflare applies the account's billing allowances and rounding.
+
+## Agent37 traffic canary
+
+On the staged Worker version, set `AGENT37_CANARY_ORIGIN` to the private Agent37 instance's HTTPS origin and `AGENT37_CANARY_UNTIL` to an ISO 8601 cutoff. Add `AGENT37_API_KEY` as a Worker secret on that version. Use a gradual Worker deployment to give the canary a share of traffic.
+
+The Worker authenticates requests as usual and gives Agent37 up to eight seconds to return captions. It sends failed, timed-out, or empty results through the existing Cloudflare container path. The `captions_agent37_canary` log event records Agent37 latency, status, and cache outcome before fallback. The Worker routes requests through Cloudflare once the cutoff passes.
 
 ## Usage
 
