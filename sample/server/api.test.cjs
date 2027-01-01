@@ -190,6 +190,41 @@ test('a membership error on one client still allows another playable client', as
   assert.equal(playerCalls, 2);
 });
 
+for (const path of ['videoDetails', 'subtitles']) {
+  for (const example of [
+    { upstream: 'ERROR', reason: 'This video is unavailable.', code: 'video_unavailable', status: 404 },
+    { upstream: 'LOGIN_REQUIRED', reason: 'This is a private video. Please sign in to verify that you may see it.',
+      code: 'video_access_restricted', status: 403, accessReason: 'private' },
+  ]) {
+    test(`${path} returns ${example.code} without repeating the initial extraction`, async (t) => {
+      const upstream = t.mock.method(globalThis, 'fetch', async (url) => {
+        assert.match(String(url), /\/player\?/);
+        return Response.json({ playabilityStatus: { status: example.upstream, reason: example.reason } });
+      });
+      const response = await app.request(`/api/${path}?videoID=${example.code}-${path}`);
+      assert.equal(response.status, example.status);
+      const body = await response.json();
+      assert.equal(body.code, example.code);
+      assert.equal(body.reason, example.accessReason);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      assert.equal(upstream.mock.callCount(), 3);
+    });
+  }
+}
+
+test('an unavailable player response accompanied by a bot challenge stays retryable', () => {
+  const error = new Error('Video not playable on any client. Attempts:\nios: ERROR - This video is unavailable.\nmweb: LOGIN_REQUIRED - Sign in to confirm you are not a bot');
+  assert.equal(normalizeApiError(error).body.code, 'youtube_blocked_datacenter_ip');
+  assert.equal(isRetryableExtractionError(error), true);
+});
+
+test('an unclassified player error does not claim a datacenter IP block', () => {
+  const error = new Error('Video not playable on any client. Attempts:\nios: ERROR\nmweb: UNPLAYABLE');
+  assert.equal(normalizeApiError(error).status, 503);
+  assert.equal(normalizeApiError(error).body.code, 'caption_extraction_failed');
+  assert.equal(isRetryableExtractionError(error), true);
+});
+
 for (const reason of [
   membersOnlyReason,
   'This is a MEMBERS-ONLY video',

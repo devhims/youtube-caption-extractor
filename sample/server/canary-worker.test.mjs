@@ -177,3 +177,55 @@ test('Agent37 canary falls back on an upstream error and stops forwarding at exp
   assert.equal(backend.mock.callCount(), 2);
   assert.equal(outbound.mock.callCount(), 1);
 });
+
+for (const { status, code } of [
+  { status: 403, code: 'video_access_restricted' },
+  { status: 404, code: 'video_unavailable' },
+]) {
+  test(`captions Worker forwards ${code} from either backend without retrying`, async (t) => {
+    const terminalResponse = () => Response.json({ code }, { status });
+    const outbound = t.mock.method(globalThis, 'fetch', async () => terminalResponse());
+    const cloudflare = t.mock.fn(terminalResponse);
+    const log = t.mock.method(console, 'log', () => {});
+    const baseline = {
+      CAPTION_API_TOKEN: 'test',
+      API_INSTANCE_COUNT: '2',
+      CAPTION_API: { getByName: () => ({ fetch: cloudflare }) },
+    };
+    const canaryEnv = {
+      ...baseline,
+      AGENT37_API_KEY: 'pilot-key',
+      AGENT37_CANARY_ORIGIN: 'https://pilot.agent37.app',
+      AGENT37_CANARY_UNTIL: new Date(Date.now() + 60000).toISOString(),
+    };
+    const url = '/api/subtitles?videoID=example';
+    const options = { headers: { Authorization: 'Bearer test' } };
+    const direct = await production.request(url, options, baseline);
+    assert.equal(direct.status, status);
+    const routed = await production.request(url, options, canaryEnv);
+    assert.equal(routed.status, status);
+    assert.deepEqual(await routed.json(), { code });
+    assert.equal(routed.headers.get('cache-control'), 'no-store');
+    assert.equal(log.mock.calls[0].arguments[0].result, 'video_access');
+    assert.equal(outbound.mock.callCount(), 1);
+    assert.equal(cloudflare.mock.callCount(), 1);
+  });
+}
+
+test('an Agent37 gateway 403 still uses the Cloudflare fallback', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ code: 'forbidden' }, { status: 403 }));
+  t.mock.method(console, 'log', () => {});
+  const baseline = t.mock.fn(() => Response.json({ subtitles: [{}] }));
+  const env = {
+    CAPTION_API_TOKEN: 'test',
+    AGENT37_API_KEY: 'pilot-key',
+    AGENT37_CANARY_ORIGIN: 'https://pilot.agent37.app',
+    AGENT37_CANARY_UNTIL: new Date(Date.now() + 60000).toISOString(),
+    CAPTION_API: { getByName: () => ({ fetch: baseline }) },
+  };
+  const response = await production.request('/api/subtitles?videoID=example', {
+    headers: { Authorization: 'Bearer test' },
+  }, env);
+  assert.equal(response.status, 200);
+  assert.equal(baseline.mock.callCount(), 1);
+});

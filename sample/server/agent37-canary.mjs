@@ -35,23 +35,31 @@ export async function tryAgent37Caption(request, env) {
     status = response.status;
     const cacheHeader = response.headers.get('x-cache');
     if (cacheHeader === 'HIT' || cacheHeader === 'MISS') cache = cacheHeader;
-    if (status !== 200) {
+    if (status !== 200 && status !== 403 && status !== 404) {
       await response.body?.cancel();
       return null;
     }
     const body = await response.text();
     const payload = JSON.parse(body);
-    const captions = pathname === '/api/subtitles' ? payload?.subtitles : payload?.videoDetails?.subtitles;
-    if (!Array.isArray(captions) || captions.length === 0) {
-      result = 'empty_captions';
-      return null;
+    if (status === 200) {
+      const captions = pathname === '/api/subtitles' ? payload?.subtitles : payload?.videoDetails?.subtitles;
+      if (!Array.isArray(captions) || captions.length === 0) {
+        result = 'empty_captions';
+        return null;
+      }
+      result = 'success';
+    } else {
+      // A gateway may also return 403 or 404. Only trust our API's terminal errors.
+      const expectedCode = status === 403 ? 'video_access_restricted' : 'video_unavailable';
+      if (payload?.code !== expectedCode) return null;
+      result = 'video_access';
     }
     const responseHeaders = new Headers();
     for (const name of RESPONSE_HEADERS) {
       const value = response.headers.get(name);
       if (value !== null) responseHeaders.set(name, value);
     }
-    result = 'success';
+    if (result === 'video_access') responseHeaders.set('Cache-Control', 'no-store');
     return new Response(body, { status, headers: responseHeaders });
   } catch (error) {
     if (error instanceof SyntaxError) result = 'invalid_response';

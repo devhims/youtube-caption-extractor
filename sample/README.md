@@ -69,7 +69,7 @@ The container endpoint supports:
 - `GET /api/subtitles?videoID=<id>&lang=en`
 - `GET /api/videoDetails?videoID=<id>&lang=en`
 
-Members-only videos return HTTP 403 with `code: "video_access_restricted"`, `reason: "members_only"`, and `Cache-Control: no-store`. The container does not repeat the extraction attempt after the library identifies a membership restriction. The library still checks its alternative clients within that initial attempt. The Worker and Next.js proxy forward the 403 without trying another container or repeating the proxy request. Genuine bot challenges and transient caption errors retain their retries.
+Unavailable videos return HTTP 404 with `code: "video_unavailable"`. Explicit playback restrictions return HTTP 403 with `code: "video_access_restricted"` and a `reason` such as `private` or `members_only`. The library checks its alternative YouTube clients in the initial attempt. The captions container, Worker, and Next.js proxy return confirmed access errors with `Cache-Control: no-store` and skip further retries and fallback. Genuine bot challenges and transient caption errors retain their retries.
 
 This membership handling requires redeploying the Cloudflare Worker/container as well as Next.js. Refresh existing container instances when rolling out the new image so they use the updated error handling.
 
@@ -125,7 +125,7 @@ Compare `CaptionApiContainer` and `NativeCaptionApiContainer` under the canary W
 
 On the staged Worker version, set `AGENT37_CANARY_ORIGIN` to the private Agent37 instance's HTTPS origin and `AGENT37_CANARY_UNTIL` to an ISO 8601 cutoff. Add `AGENT37_API_KEY` as a Worker secret on that version. Use a gradual Worker deployment to give the canary a share of traffic.
 
-The Worker authenticates requests as usual and gives Agent37 up to eight seconds to return captions. It sends failed, timed-out, or empty results through the existing Cloudflare container path. The `captions_agent37_canary` log event records Agent37 latency, status, and cache outcome before fallback. The Worker routes requests through Cloudflare once the cutoff passes.
+The Worker authenticates requests as usual and gives Agent37 up to eight seconds to return captions. It forwards confirmed video-access errors directly, and sends other failures, timeouts, and empty results through the existing Cloudflare container path. The `captions_agent37_canary` log event records Agent37 latency, status, and cache outcome before fallback. The Worker routes requests through Cloudflare once the cutoff passes.
 
 ## Usage
 
